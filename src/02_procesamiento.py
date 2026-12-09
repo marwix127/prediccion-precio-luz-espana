@@ -161,8 +161,8 @@ if __name__ == "__main__":
     print(f"\nGuardado clean en {CLEAN}")
 
     features = construir_features(clean)
-    features.coalesce(1).write.mode("overwrite").parquet(str(FEATURES))
+    features.coalesce(1).write.mode("overwrite").parquet(str(FEATURES)) 
     print(f"Guardado features en {FEATURES}")
 
-    features.show(5, truncate=False)
+    features.orderBy(F.desc("hora_utc")).limit(5).orderBy("hora_utc").show(truncate=False)
     spark.stop()
