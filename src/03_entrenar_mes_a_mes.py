@@ -26,13 +26,14 @@ from xgboost import XGBRegressor
 
 RAIZ = Path(__file__).resolve().parent.parent
 FEATURES = RAIZ / "data" / "features" / "dataset"
-RESULTADOS = RAIZ / "data" / "results"
+VERSION = "v3_holdout"
+RESULTADOS = RAIZ / "data" / "results" / VERSION
 
 MODO = "walk_forward"         
 PREDECIR_DESVIACION = True    
 
-INICIO_PRUEBA = pd.Timestamp("2025-11-01", tz="UTC")
-FIN_PRUEBA = pd.Timestamp("2026-11-01", tz="UTC")  
+INICIO_PRUEBA = pd.Timestamp("2026-11-01", tz="UTC")
+FIN_PRUEBA = pd.Timestamp("2026-12-18", tz="UTC")  
 OBJETIVO = "precio"
 SEMILLA = 42
 
