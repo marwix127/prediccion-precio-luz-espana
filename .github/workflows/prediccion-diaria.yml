@@ -1,0 +1,39 @@
+name: Predicción diaria
+
+on:
+  schedule:
+    # Dos intentos antes del cierre de la subasta (12:00). Si el primero ya ha
+    # guardado la predicción, el segundo termina sin hacer nada.
+    - cron: "17 9 * * *"
+      timezone: "Europe/Madrid"
+    - cron: "23 10 * * *"
+      timezone: "Europe/Madrid"
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: "Simular (no guarda nada)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prediccion-diaria
+
+jobs:
+  predecir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: produccion/requirements.txt
+      - run: pip install -r produccion/requirements.txt
+      - run: python produccion/prediccion_diaria.py ${{ inputs.simular && '--simular' || '' }}
+        env:
+          ESIOS_API_KEY: ${{ secrets.ESIOS_API_KEY }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}

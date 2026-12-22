@@ -1,0 +1,8 @@
+numpy
+pandas==3.0.5
+scikit-learn==1.9.1
+xgboost==3.4.1
+psycopg[binary]
+requests
+python-dotenv
+pyarrow
