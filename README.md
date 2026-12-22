@@ -1,6 +1,6 @@
 # Predicción del precio de la luz en España
 
-[![Predicción diaria](https://github.com/marwix127/Proyecto-IA-BigData/actions/workflows/prediccion-diaria.yml/badge.svg)](https://github.com/marwix127/Proyecto-IA-BigData/actions/workflows/prediccion-diaria.yml)
+[![Predicción diaria](https://github.com/marwix127/prediccion-precio-luz-espana/actions/workflows/prediccion-diaria.yml/badge.svg)](https://github.com/marwix127/prediccion-precio-luz-espana/actions/workflows/prediccion-diaria.yml)
 
 Cada mañana, este proyecto predice el precio de la electricidad de las 24 horas del día siguiente en la España peninsular. Lo hace antes de que cierre la subasta que fija ese precio, y al día siguiente mide cuánto se ha equivocado.
 
@@ -115,8 +115,8 @@ Los datos no están en el repositorio. Se generan en `data/` al ejecutar los scr
 Necesitas Python 3.14, Java 17 o 21 para Spark y una [clave gratuita de ESIOS](https://www.esios.ree.es/es/token). En Windows, Spark también necesita `winutils.exe` y `hadoop.dll` en `%HADOOP_HOME%\bin`.
 
 ```powershell
-git clone https://github.com/marwix127/Proyecto-IA-BigData.git
-cd Proyecto-IA-BigData
+git clone https://github.com/marwix127/prediccion-precio-luz-espana.git
+cd prediccion-precio-luz-espana
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
