@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 from xgboost import XGBRegressor
 
-import analizar_variables as av
+import pruebas.variables.analizar_variables as av
 
 
 def predicciones(df, columnas, semilla):

@@ -17,7 +17,7 @@ Uso:
 import numpy as np
 import pandas as pd
 
-import analizar_variables as av
+import pruebas.variables.analizar_variables as av
 
 if __name__ == "__main__":
     df = av.cargar_datos()
