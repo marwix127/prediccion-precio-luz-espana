@@ -1,0 +1,195 @@
+import { useEffect, useState } from 'react'
+import { cargar, enMadrid } from './datos.js'
+import { POR_MES, MEJORAS } from './pruebas.js'
+import { BarrasDia, Lineas, Leyenda, Tabla, num, hh } from './graficos.jsx'
+
+const REPO = import.meta.env.VITE_REPO_URL
+const DIAS_FIABLES = 21
+
+const fecha = (f, opciones) =>
+  new Date(`${f}T12:00:00Z`).toLocaleDateString('es-ES', { timeZone: 'UTC', ...opciones })
+const media = (v) => v.reduce((a, b) => a + b, 0) / v.length
+
+const MODELO = { clave: 'media', nombre: 'Predicción', clase: 'modelo' }
+const REAL = { clave: 'real', nombre: 'Precio real', clase: 'real' }
+const REFERENCIA = { clave: 'referencia', nombre: 'Repetir el precio de ayer', clase: 'referencia' }
+
+function Dia({ horas }) {
+  const dia = horas[0].fecha
+  const hoy = enMadrid(Date.now()).fecha
+  const manana = enMadrid(Date.now() + 864e5).fecha
+  const largo = fecha(dia, { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '')
+  const pasado = dia < hoy
+  const cuando = dia === manana ? `Mañana, ${largo},` : `Hoy, ${largo},`
+  const barata = horas.reduce((a, b) => (b.media < a.media ? b : a))
+  const cara = horas.reduce((a, b) => (b.media > a.media ? b : a))
+  const conReal = horas.every((h) => h.real != null)
+  const promedio = media(horas.map((h) => h.media))
+  return (
+    <section className="dia">
+      <h1>{pasado
+        ? `Para el ${largo} preveía una media de ${num(promedio)} €/MWh`
+        : `${cuando} la luz costará de media ${num(promedio)} €/MWh`}</h1>
+      <p className="entrada">
+        {pasado
+          ? 'Es la última predicción disponible. La de mañana se publica antes de las 12:00.'
+          : `La hora más barata será la de las ${hh(barata.hora)} y la más cara, la de las ${hh(cara.hora)}.`}
+      </p>
+      <Leyenda series={conReal ? [MODELO, REAL] : [{ ...MODELO, nombre: 'Precio previsto para cada hora, en €/MWh' }]} />
+      <BarrasDia horas={horas} />
+      <p className="nota">
+        Es el precio del mercado mayorista, no el de tu factura, que suma peajes, cargos, impuestos y el margen de
+        la comercializadora. {num(promedio)} €/MWh son {num(promedio / 10, 1)} céntimos por kWh.
+      </p>
+      <Tabla columnas={['Hora', 'Previsto', ...(conReal ? ['Real'] : [])]}
+        filas={horas.map((h) => [hh(h.hora), num(h.media, 1), ...(conReal ? [num(h.real, 1)] : [])])} />
+    </section>
+  )
+}
+
+function EnVivo({ pasado, resumen }) {
+  const m = resumen.media, r = resumen.referencia
+  if (!m || !r) {
+    return (
+      <section>
+        <h2>Cuánto se equivoca</h2>
+        <p>
+          El sistema acaba de ponerse en marcha. Cada predicción se guarda antes de que se conozca el precio y no se
+          modifica después. El primer error aparecerá aquí cuando pase el primer día completo.
+        </p>
+      </section>
+    )
+  }
+  const mejora = 1 - m.mae / r.mae
+  const unDia = m.dias === 1
+  return (
+    <section>
+      <h2>En vivo, se equivoca de media en {num(m.mae, 1)} €/MWh</h2>
+      <p>
+        {unDia ? 'Es el resultado de un solo día.' : `Es el resultado de ${m.dias} días.`} Repetir sin más el precio
+        del día anterior habría dado un error de {num(r.mae, 1)}: la predicción
+        es un {num(Math.abs(mejora) * 100)} % {mejora >= 0 ? 'mejor' : 'peor'}.
+        {m.dias < DIAS_FIABLES && ' Todavía son pocos días para sacar conclusiones.'}
+      </p>
+      {pasado.length > 1 && (
+        <>
+          <Leyenda series={[REAL, MODELO]} />
+          <Lineas filas={pasado} series={[REAL, MODELO]}
+            descripcion="Precio real y predicción, hora a hora, de los últimos días."
+            romperSi={(a, b) => b.instante - a.instante > 36e5}
+            marcaX={(f, i, ancho) => {
+              if (i > 0 && pasado[i - 1].fecha === f.fecha) return null
+              if (pasado.length - i < 12) return null
+              return fecha(f.fecha, ancho < 560 && pasado.length > 100 ? { day: 'numeric' } : { weekday: 'short', day: 'numeric' })
+            }}
+            titulo={(f) => `${fecha(f.fecha, { weekday: 'long', day: 'numeric' })}, ${hh(f.hora)}`} />
+          <p className="nota">Últimos días, en €/MWh. Las predicciones emitidas después de las 12:00 no cuentan en el error.</p>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Pruebas() {
+  const tope = Math.max(...MEJORAS.map((p) => p.mae))
+  return (
+    <section>
+      <h2>Antes de ponerlo en marcha, 14 meses de pruebas</h2>
+      <p>
+        Simulé cada día desde noviembre de 2025 entrenando solo con lo anterior. En los 12 primeros meses, el error
+        fue un 29 % menor que el de repetir el precio de ayer. En noviembre y diciembre de 2026, con precios muy
+        inestables, un 30 % menor.
+      </p>
+      <Leyenda series={[REFERENCIA, MODELO]} />
+      <Lineas puntos filas={POR_MES} series={[REFERENCIA, MODELO]}
+        descripcion="Error medio por mes de la predicción y de repetir el precio de ayer."
+        marcaX={(f, i, ancho) => (ancho < 560 && i % 3 ? null
+          : fecha(`${f.mes}-01`, { month: 'short' }) + (i === 0 || f.mes.endsWith('-01') ? ` ${f.mes.slice(2, 4)}` : ''))}
+        titulo={(f) => fecha(`${f.mes}-01`, { month: 'long', year: 'numeric' })} />
+      <p className="nota">
+        Error medio (MAE) por mes, en €/MWh. Diciembre de 2026, hasta el día 17. En febrero ganó repetir el
+        precio de ayer.
+      </p>
+      <Tabla columnas={['Mes', 'Repetir ayer', 'Predicción']}
+        filas={POR_MES.map((f) => [fecha(`${f.mes}-01`, { month: 'long', year: 'numeric' }), num(f.referencia, 1), num(f.media, 1)])} />
+
+      <h3>Qué hizo bajar el error</h3>
+      <ol className="mejoras">
+        {MEJORAS.map((p) => (
+          <li key={p.nombre}>
+            <span>{p.nombre}</span>
+            <i className={p.tipo ?? 'modelo'} style={{ width: `${(p.mae / tope) * 100}%` }} />
+            <b>{num(p.mae, 1)}</b>
+          </li>
+        ))}
+      </ol>
+      <p className="nota">Error medio en €/MWh de noviembre de 2025 a octubre de 2026.</p>
+
+      <h3>Por qué el resultado en vivo es el que cuenta</h3>
+      <p>
+        Las pruebas usaron la última versión publicada de las previsiones de demanda y renovables, que puede ser más
+        precisa que la disponible antes de la subasta. Además, elegí combinar los dos modelos viendo esos resultados. Por eso el
+        error real puede ser mayor, y por eso se mide aquí cada día.
+      </p>
+    </section>
+  )
+}
+
+function ComoFunciona() {
+  return (
+    <section>
+      <h2>Qué pasa cada mañana</h2>
+      <ol className="pasos">
+        <li><b>Reúne los datos.</b> Precios y previsiones de Red Eléctrica, gas de MIBGAS y tiempo de Open-Meteo.</li>
+        <li><b>Vuelve a aprender.</b> Entrena dos modelos, Ridge y XGBoost, con todas las horas desde principios de 2024.</li>
+        <li><b>Predice mañana.</b> Promedia los dos y guarda el resultado antes de las 12:00, cuando cierra la subasta.</li>
+        <li><b>Se corrige.</b> Al día siguiente compara cada hora con el precio real y actualiza el error.</li>
+      </ol>
+      <p>
+        Los modelos no predicen el precio directamente, sino cuánto se aparta cada hora de la media de la última
+        semana. Así se adaptan cuando el mercado cambia de nivel, como en 2026.
+      </p>
+      <p className="nota">
+        Hecho con Python, Spark, scikit-learn, XGBoost, PostgreSQL en Supabase, GitHub Actions y React.
+      </p>
+    </section>
+  )
+}
+
+export default function App() {
+  const [estado, setEstado] = useState({ fase: 'cargando' })
+  useEffect(() => {
+    cargar().then(
+      (datos) => setEstado({ fase: 'listo', ...datos }),
+      (e) => { console.error(e); setEstado({ fase: 'error' }) },
+    )
+  }, [])
+
+  return (
+    <>
+      <header>
+        <span>Precio de la luz en España</span>
+        {REPO && <a href={REPO}>Código en GitHub</a>}
+      </header>
+      <main>
+        {estado.fase === 'cargando' && (
+          <section className="dia vacio" aria-busy="true"><h1>El precio de la luz de mañana</h1><p>Cargando la predicción…</p></section>
+        )}
+        {(estado.fase === 'error' || (estado.fase === 'listo' && !estado.dia.length)) && (
+          <section className="dia"><h1>El precio de la luz de mañana</h1>
+            <p>{estado.fase === 'error'
+              ? 'No se ha podido cargar la predicción. Recarga la página en unos minutos.'
+              : 'Todavía no hay predicciones recientes. Se publican cada mañana antes de las 12:00.'}</p>
+          </section>
+        )}
+        {estado.fase === 'listo' && estado.dia.length > 0 && <Dia horas={estado.dia} />}
+        {estado.fase === 'listo' && <EnVivo {...estado} />}
+        <Pruebas />
+        <ComoFunciona />
+      </main>
+      <footer>
+        Proyecto final de Marcel para el curso de IA y Big Data de Ilerna. Las predicciones son orientativas y no son consejo de inversión ni de contratación.
+      </footer>
+    </>
+  )
+}
