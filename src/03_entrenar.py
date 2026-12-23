@@ -1,17 +1,18 @@
 """
 Entrenamiento y evaluación de los modelos — versión v3 (con gas).
 
-Lee data/features/dataset y compara 6 configuraciones:
-  1. Referencia: precio de ayer a la misma hora (persistencia)
-  2. Ridge con todas las variables
-  3. XGBoost con calendario + retardos
-  4. XGBoost con calendario + retardos + meteorología
-  5. XGBoost con calendario + retardos + meteorología + previsiones de REE   (era el v2)
-  6. XGBoost con todo lo anterior + gas (MIBGAS)                              (modelo v3)
+Lee data/features/dataset y compara 4 predicciones:
+  1. Referencia: precio de ayer a la misma hora (no se entrena)
+  2. Ridge
+  3. XGBoost
+  4. Media de Ridge y XGBoost (la que se usa en producción)
 
-Reentreno mensual (walk-forward): para predecir cada mes se entrena con todo lo
-anterior. El modelo aprende la desviación respecto a la media de precios de los
-7 días anteriores y luego se le suma esa media.
+Ridge y XGBoost usan las mismas variables. Lo que aporta cada grupo de variables
+se estudia aparte, en analizar_variables.py y comparar_gas.py.
+
+Reentreno walk-forward: antes de predecir cada bloque (un día, una semana o un mes,
+según FRECUENCIA) se entrena con todo lo anterior. El modelo aprende la desviación
+respecto a la media de precios de los 7 días anteriores y luego se le suma esa media.
 
 Hiperparámetros FIJOS (los de la versión A de comparar_gas_v2.py). La búsqueda
 automática resultó poco fiable, así que solo se ejecuta si AJUSTAR = True.
@@ -44,8 +45,8 @@ RAIZ = Path(__file__).resolve().parent.parent
 FEATURES = RAIZ / "data" / "features" / "dataset"
 RESULTADOS = RAIZ / "data" / "results" / VERSION
 
-# Periodo de prueba. Noviembre y diciembre de 2026 se reservan como comprobación
-# final: no los incluyas hasta tener el gas de esos meses y haber cerrado el modelo.
+# Periodo de prueba. Noviembre y diciembre de 2026 ya se usaron como comprobación
+# final (y para elegir la media), así que no sirven para comparar modelos nuevos.
 INICIO_PRUEBA = pd.Timestamp("2025-11-01", tz="UTC")
 FIN_PRUEBA = pd.Timestamp("2026-11-01", tz="UTC")   # exclusivo
 OBJETIVO = "precio"
@@ -53,9 +54,6 @@ SEMILLA = 42
 
 # Cada cuánto se reentrena el modelo: "mensual", "semanal" o "diaria"
 FRECUENCIA = "diaria"
-# False = solo referencia, Ridge, XGBoost final y la media (mucho más rápido;
-# útil con reentreno diario). True = también los XGBoost intermedios.
-COMPLETO = False
 
 PARAMS = {
     "subsample": 1.0,
@@ -73,29 +71,14 @@ METEO = ["temp_media", "viento_medio", "radiacion_media"]
 PREVISIONES = ["demanda_prev", "eolica_prev", "solar_prev"]
 GAS = ["gas_d2", "gas_media_7d"]
 
-CONJUNTOS = {
-    "calendario + retardos": CALENDARIO + RETARDOS,
-    "+ meteorología": CALENDARIO + RETARDOS + METEO,
-    "+ previsiones REE": CALENDARIO + RETARDOS + METEO + PREVISIONES,
-    "+ gas": CALENDARIO + RETARDOS + METEO + PREVISIONES + GAS,
-}
-TODAS = CONJUNTOS["+ gas"]
+TODAS = CALENDARIO + RETARDOS + METEO + PREVISIONES + GAS
 
-# Columna de predicción de cada configuración -> (modelo, variables)
+# Columna de predicción -> nombre del modelo
 MODELOS = {
-    "pred_referencia": ("Referencia (precio de ayer)", "precio_lag_24"),
-    "pred_ridge": ("Ridge", "todas"),
-    "pred_xgb_calendario": ("XGBoost", "calendario + retardos"),
-    "pred_xgb_meteo": ("XGBoost", "+ meteorología"),
-    "pred_xgb_ree": ("XGBoost", "+ previsiones REE"),
-    "pred_xgboost": ("XGBoost", "+ gas"),
-    "pred_media": ("Media Ridge + XGBoost", "+ gas (modelo de producción)"),
-}
-COLUMNA_XGB = {
-    "calendario + retardos": "pred_xgb_calendario",
-    "+ meteorología": "pred_xgb_meteo",
-    "+ previsiones REE": "pred_xgb_ree",
-    "+ gas": "pred_xgboost",
+    "pred_referencia": "Referencia (precio de ayer)",
+    "pred_ridge": "Ridge",
+    "pred_xgboost": "XGBoost",
+    "pred_media": "Media Ridge + XGBoost",
 }
 
 
@@ -186,7 +169,7 @@ def ajustar_xgboost(X, y):
 
 
 def predecir_bloque(entreno, prueba, params):
-    """Entrena todos los modelos con `entreno` y devuelve sus predicciones en `prueba`."""
+    """Entrena los dos modelos con `entreno` y devuelve sus predicciones en `prueba`."""
     y_entreno = entreno[OBJETIVO] - entreno["precio_media_7d"]
     nivel = prueba["precio_media_7d"].values
     salida = prueba[["hora_utc", OBJETIVO]].copy()
@@ -196,17 +179,12 @@ def predecir_bloque(entreno, prueba, params):
     ridge = crear_ridge().fit(entreno[TODAS], y_entreno)
     salida["pred_ridge"] = ridge.predict(prueba[TODAS]) + nivel
 
-    modelo_final = None
-    conjuntos = CONJUNTOS if COMPLETO else {"+ gas": CONJUNTOS["+ gas"]}
-    for nombre, columnas in conjuntos.items():
-        modelo = XGBRegressor(objective="reg:squarederror", random_state=SEMILLA,
-                              n_jobs=-1, **params)
-        modelo.fit(entreno[columnas], y_entreno)
-        salida[COLUMNA_XGB[nombre]] = modelo.predict(prueba[columnas]) + nivel
-        if nombre == "+ gas":
-            modelo_final = modelo
+    xgb = XGBRegressor(objective="reg:squarederror", random_state=SEMILLA, n_jobs=-1, **params)
+    xgb.fit(entreno[TODAS], y_entreno)
+    salida["pred_xgboost"] = xgb.predict(prueba[TODAS]) + nivel
+
     salida["pred_media"] = (salida["pred_ridge"] + salida["pred_xgboost"]) / 2
-    return salida, modelo_final
+    return salida, xgb
 
 
 # --- Ejecución ---------------------------------------------------------------
@@ -214,7 +192,7 @@ def predecir_bloque(entreno, prueba, params):
 if __name__ == "__main__":
     RESULTADOS.mkdir(parents=True, exist_ok=True)
     df = cargar_datos()
-    print(f"Versión: {VERSION} | reentreno {FRECUENCIA} | {'todos los modelos' if COMPLETO else 'solo modelos finales'} | prueba {INICIO_PRUEBA:%m/%Y} - {FIN_PRUEBA:%m/%Y} (exclusivo)")
+    print(f"Versión: {VERSION} | reentreno {FRECUENCIA} | prueba {INICIO_PRUEBA:%m/%Y} - {FIN_PRUEBA:%m/%Y} (exclusivo)")
 
     params = PARAMS
     if AJUSTAR:
@@ -240,18 +218,16 @@ if __name__ == "__main__":
 
     # Métricas globales
     filas = []
-    modelos = {c: v for c, v in MODELOS.items() if c in predicciones.columns}
-    for col, (modelo, variables) in modelos.items():
+    for col, modelo in MODELOS.items():
         mae, rmse, sesgo = metricas(predicciones[OBJETIVO], predicciones[col])
-        filas.append({"modelo": modelo, "variables": variables,
-                      "MAE": mae, "RMSE": rmse, "sesgo": sesgo})
+        filas.append({"modelo": modelo, "MAE": mae, "RMSE": rmse, "sesgo": sesgo})
     tabla = pd.DataFrame(filas)
 
     # MAE por mes (en UTC, para no crear un "mes" suelto con la última hora)
     mes = predicciones["hora_utc"].dt.strftime("%Y-%m").rename("mes")
     por_mes = pd.DataFrame({
         col: (predicciones[col] - predicciones[OBJETIVO]).abs().groupby(mes).mean()
-        for col in modelos
+        for col in MODELOS
     }).round(1)
 
     importancia = (
@@ -271,6 +247,6 @@ if __name__ == "__main__":
     print(tabla.to_string(index=False))
     print("\n--- MAE por mes (€/MWh) ---\n")
     print(por_mes.to_string())
-    print("\n--- Importancia de variables (último XGBoost con gas) ---\n")
+    print("\n--- Importancia de variables (último XGBoost) ---\n")
     print(importancia.to_string(index=False))
     print(f"\nGuardado en {RESULTADOS}")
