@@ -22,13 +22,19 @@ export async function cargar() {
   }
   const supabase = createClient(url, clave, { auth: { persistSession: false } })
   const desde = new Date(Date.now() - DIAS_ATRAS * 864e5).toISOString()
-  const [pred, resumen] = await Promise.all([
+  const [pred, resumen, pred2, resumen2] = await Promise.all([
     supabase.from('predicciones')
       .select('hora_utc, modelo, prediccion, precio_real, valida')
       .in('modelo', ['media', 'referencia'])
       .gte('hora_utc', desde)
       .order('hora_utc'),
     supabase.from('resumen_modelos').select('*'),
+    supabase.from('predicciones_dos_dias')
+      .select('hora_utc, prediccion, precio_real')
+      .eq('modelo', 'sin_ree')
+      .gte('hora_utc', desde)
+      .order('hora_utc'),
+    supabase.from('resumen_dos_dias').select('*'),
   ])
   if (pred.error || resumen.error) throw new Error((pred.error ?? resumen.error).message)
 
@@ -42,10 +48,23 @@ export async function cargar() {
     porHora.set(f.hora_utc, h)
   }
   const horas = [...porHora.values()].filter((h) => h.media != null)
-  const ultima = horas.at(-1)?.fecha
+
+  // La predicción a dos días es un añadido: si falla, la web sigue con la normal
+  const dosDias = (pred2.data ?? []).map((f) => ({
+    instante: Date.parse(f.hora_utc), ...enMadrid(f.hora_utc), media: f.prediccion, real: f.precio_real,
+  }))
+
+  // Arriba va el último día con predicción. Si está en las dos, manda la de un día.
+  const ultima = [horas.at(-1)?.fecha, dosDias.at(-1)?.fecha].filter(Boolean).sort().at(-1)
+  const normal = horas.filter((h) => h.fecha === ultima)
+  const aDosDias = !normal.length
+  const previo = aDosDias ? horas.at(-1)?.fecha : horas.findLast((h) => h.fecha < ultima)?.fecha
   return {
-    dia: horas.filter((h) => h.fecha === ultima),
+    dia: aDosDias ? dosDias.filter((h) => h.fecha === ultima) : normal,
+    aDosDias,
+    anterior: horas.filter((h) => h.fecha === previo),
     pasado: horas.filter((h) => h.real != null),
     resumen: Object.fromEntries(resumen.data.map((r) => [r.modelo, r])),
+    resumenDosDias: Object.fromEntries((resumen2.data ?? []).map((r) => [r.modelo, r])),
   }
 }

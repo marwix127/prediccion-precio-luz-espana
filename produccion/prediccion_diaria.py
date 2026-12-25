@@ -78,10 +78,11 @@ def bajar_esios(ini, fin):
     return pd.DataFrame(series)
 
 
-def bajar_meteo(ini, fin, ini_objetivo):
+def bajar_meteo(ini, fin, ini_objetivo, dias=(1, 2)):
     """
     Hasta hoy: la previsión que existía al cerrar cada subasta (misma regla que
     procesamiento.py). Para el día que se predice: la previsión más reciente.
+    `dias` son los días de antelación para las horas 0-12 y 13-23.
     """
     with open(comun.RAIZ / "config" / "ciudades.json", encoding="utf-8") as f:
         puntos = json.load(f)["puntos"]
@@ -93,14 +94,14 @@ def bajar_meteo(ini, fin, ini_objetivo):
             "longitude": ",".join(str(p["longitud"]) for p in g),
             "start_date": f"{ini:%Y-%m-%d}",
             "end_date": f"{fin - pd.Timedelta(hours=1):%Y-%m-%d}",
-            "hourly": f"{var},{var}_previous_day1,{var}_previous_day2",
+            "hourly": f"{var},{var}_previous_day{dias[0]},{var}_previous_day{dias[1]}",
             "timezone": "GMT"}).json()
         por_punto = []
         for res in data if isinstance(data, list) else [data]:
             h = pd.DataFrame(res["hourly"])
             h.index = pd.to_datetime(h.pop("time"), utc=True)
             h = h.astype(float)
-            d1, d2 = h[f"{var}_previous_day1"], h[f"{var}_previous_day2"]
+            d1, d2 = (h[f"{var}_previous_day{n}"] for n in dias)
             pasado = d1.fillna(d2).where(h.index.tz_convert(comun.MADRID).hour <= 12, d2)
             por_punto.append(h[var].fillna(pasado).where(h.index >= ini_objetivo, pasado))
         if len(por_punto) != len(g):

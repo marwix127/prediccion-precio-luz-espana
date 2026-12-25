@@ -8,6 +8,9 @@ export const POR_MES = [
   ['2026-11', 50.2, 32.8], ['2026-12', 12.7, 12.7],
 ].map(([mes, referencia, media]) => ({ mes, referencia, media }))
 
+// Los mismos 12 meses, prediciendo con dos días de antelación (src/probar_dos_dias.py)
+export const DOS_DIAS = { mae: 16.83, unDia: 14.4, referencia: 20.36, mesesGanados: 11 }
+
 // MAE en los 12 meses de prueba (nov 2025 - oct 2026) según se añadía cada mejora
 export const MEJORAS = [
   ['Repetir el precio de ayer', 20.36, 'referencia'],

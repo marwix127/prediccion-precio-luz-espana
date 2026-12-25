@@ -1,10 +1,10 @@
 # Predicción del precio de la luz en España
 
-[![Predicción diaria](https://github.com/marwix127/prediccion-precio-luz-espana/actions/workflows/prediccion-diaria.yml/badge.svg)](https://github.com/marwix127/prediccion-precio-luz-espana/actions/workflows/prediccion-diaria.yml)
+[![Predicción diaria](https://github.com/marwix127/Proyecto-IA-BigData/actions/workflows/prediccion-diaria.yml/badge.svg)](https://github.com/marwix127/Proyecto-IA-BigData/actions/workflows/prediccion-diaria.yml)
 
-Cada mañana, este proyecto predice el precio de la electricidad de las 24 horas del día siguiente en la España peninsular. Lo hace antes de que cierre la subasta que fija ese precio, y al día siguiente mide cuánto se ha equivocado.
+Cada mañana, este proyecto predice el precio de la electricidad de las 24 horas del día siguiente en la España peninsular. Lo hace antes de que cierre la subasta que fija ese precio, y después mide cuánto se ha equivocado. Por la tarde, cuando ese precio ya es público, adelanta una estimación para pasado mañana.
 
-**[Ver la predicción de mañana](https://prediccion-electricidad.vercel.app/)**
+**[Ver la predicción](https://prediccion-electricidad.vercel.app/)**
 
 Nació como proyecto final del curso de especialización en IA y Big Data de Ilerna. Después mejoré el modelo y lo automaticé para que funcione solo.
 
@@ -24,6 +24,18 @@ En 12 meses de prueba, la predicción se equivoca de media en **14,40 €/MWh, u
 ![Error medio por mes de la predicción y de la referencia](docs/error-por-mes.png)
 
 XGBoost gana en el primer periodo, pero la media aguanta mejor cuando los precios se disparan, como en noviembre de 2026. Por eso es la que está en producción. En el gráfico, diciembre de 2026 llega hasta el día 17.
+
+### Con dos días de antelación
+
+El precio oficial de mañana se publica hacia las 13:00, así que por la tarde la predicción ya no aporta nada a quien consulta la web. Por eso hay una segunda, para pasado mañana. En los mismos 12 meses:
+
+| Predicción | MAE | RMSE | Frente a la referencia |
+|---|---:|---:|---:|
+| Con un día de antelación | 14,39 | 19,43 | −29 % |
+| **Con dos días (publicada)** | **16,83** | **23,04** | **−17 %** |
+| Con dos días y previsiones de Red Eléctrica | 14,52 | 19,61 | −29 % |
+
+La última fila es optimista: usa la versión final de esas previsiones, no la que hay dos días antes. Por eso publico la versión sin ellas y guardo la otra en paralelo, para compararlas con datos reales.
 
 ### Hasta dónde fiarse de estas cifras
 
@@ -47,9 +59,10 @@ flowchart LR
 1. A las 9:17, GitHub Actions descarga los datos nuevos. Hay un segundo intento a las 10:23 por si el primero falla.
 2. Guarda las previsiones tal como están en ese momento.
 3. Reentrena los dos modelos con todo el histórico y predice las horas del día siguiente.
-4. Guarda la predicción y completa el precio real de las anteriores.
+4. Guarda la predicción antes de las 12:00.
+5. A las 14:23, con el precio de mañana ya publicado, completa los precios reales y predice pasado mañana. El segundo intento es a las 17:41.
 
-Todo va en una sola transacción: si algo falla, no se guarda nada a medias. Una predicción emitida después de las 12:00, cuando cierra la subasta, se marca como no válida y no cuenta en los resultados.
+Cada ejecución va en una sola transacción: si algo falla, no se guarda nada a medias. Una predicción emitida después de las 12:00, cuando cierra la subasta, se marca como no válida y no cuenta en los resultados.
 
 ## El modelo
 
@@ -115,8 +128,8 @@ Los datos no están en el repositorio. Se generan en `data/` al ejecutar los scr
 Necesitas Python 3.14, Java 17 o 21 para Spark y una [clave gratuita de ESIOS](https://www.esios.ree.es/es/token). En Windows, Spark también necesita `winutils.exe` y `hadoop.dll` en `%HADOOP_HOME%\bin`.
 
 ```powershell
-git clone https://github.com/marwix127/prediccion-precio-luz-espana.git
-cd prediccion-precio-luz-espana
+git clone https://github.com/marwix127/Proyecto-IA-BigData.git
+cd Proyecto-IA-BigData
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -134,6 +147,7 @@ Y ejecuta los scripts en este orden:
 python src/descargar_historico.py   # descarga los datos en data/raw
 python src/procesamiento.py         # limpia y crea las variables
 python src/entrenar.py              # entrena, evalúa y guarda las métricas
+python src/probar_dos_dias.py       # prueba con dos días de antelación (opcional)
 ```
 
 El periodo de prueba y la frecuencia de reentreno se cambian al principio de `src/entrenar.py`. Para obtener la tabla de resultados, usa `FRECUENCIA = "diaria"`.
@@ -151,7 +165,7 @@ El periodo de prueba y la frecuencia de reentreno se cambian al principio de `sr
    ```
 
 4. En GitHub, guarda `ESIOS_API_KEY` y `SUPABASE_DB_URL` como *repository secrets*.
-5. Lanza a mano el workflow **Predicción diaria**. Por defecto simula: hace todo el proceso sin guardar nada.
+5. Lanza a mano los workflows **Predicción diaria** y, por la tarde, **Predicción a dos días**. Por defecto simulan: hacen todo el proceso sin guardar nada.
 6. Importa el repositorio en Vercel con `web` como *Root Directory*, y define `VITE_SUPABASE_URL` y `VITE_SUPABASE_KEY` con la clave *publishable*, nunca la secreta.
 
 Para trabajar en la web en local, copia `web/.env.example` como `web/.env.local`, rellénalo y ejecuta `npm install` y `npm run dev` dentro de `web/`.

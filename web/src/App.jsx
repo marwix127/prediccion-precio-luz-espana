@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { cargar, enMadrid } from './datos.js'
-import { POR_MES, MEJORAS } from './pruebas.js'
+import { POR_MES, MEJORAS, DOS_DIAS } from './pruebas.js'
 import { BarrasDia, Lineas, Leyenda, Tabla, num, hh } from './graficos.jsx'
 
 const REPO = import.meta.env.VITE_REPO_URL
@@ -14,13 +14,17 @@ const MODELO = { clave: 'media', nombre: 'Predicción', clase: 'modelo' }
 const REAL = { clave: 'real', nombre: 'Precio real', clase: 'real' }
 const REFERENCIA = { clave: 'referencia', nombre: 'Repetir el precio de ayer', clase: 'referencia' }
 
-function Dia({ horas }) {
+/** 'Hoy', 'Mañana', 'Pasado mañana' o null si la fecha ya ha pasado. */
+function cuandoEs(dia) {
+  const [hoy, manana, pasado] = [0, 1, 2].map((n) => enMadrid(Date.now() + n * 864e5).fecha)
+  return { [hoy]: 'Hoy', [manana]: 'Mañana', [pasado]: 'Pasado mañana' }[dia] ?? null
+}
+
+function Dia({ horas, aDosDias }) {
   const dia = horas[0].fecha
-  const hoy = enMadrid(Date.now()).fecha
-  const manana = enMadrid(Date.now() + 864e5).fecha
   const largo = fecha(dia, { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '')
-  const pasado = dia < hoy
-  const cuando = dia === manana ? `Mañana, ${largo},` : `Hoy, ${largo},`
+  const cuando = cuandoEs(dia)
+  const pasado = !cuando
   const barata = horas.reduce((a, b) => (b.media < a.media ? b : a))
   const cara = horas.reduce((a, b) => (b.media > a.media ? b : a))
   const conReal = horas.every((h) => h.real != null)
@@ -29,14 +33,21 @@ function Dia({ horas }) {
     <section className="dia">
       <h1>{pasado
         ? `Para el ${largo} preveía una media de ${num(promedio)} €/MWh`
-        : `${cuando} la luz costará de media ${num(promedio)} €/MWh`}</h1>
+        : `${cuando}, ${largo}, la luz costará de media ${num(promedio)} €/MWh`}</h1>
       <p className="entrada">
         {pasado
-          ? 'Es la última predicción disponible. La de mañana se publica antes de las 12:00.'
+          ? 'Es la última predicción disponible.'
           : `La hora más barata será la de las ${hh(barata.hora)} y la más cara, la de las ${hh(cara.hora)}.`}
       </p>
       <Leyenda series={conReal ? [MODELO, REAL] : [{ ...MODELO, nombre: 'Precio previsto para cada hora, en €/MWh' }]} />
       <BarrasDia horas={horas} />
+      {aDosDias && !pasado && (
+        <p className="nota">
+          Es una primera estimación, hecha con dos días de antelación. En las pruebas, su error medio fue
+          de {num(DOS_DIAS.mae, 1)} €/MWh, frente a {num(DOS_DIAS.unDia, 1)} con un solo día. La mañana anterior se
+          sustituye por una nueva, con previsiones más recientes.
+        </p>
+      )}
       <p className="nota">
         Es el precio del mercado mayorista, no el de tu factura, que suma peajes, cargos, impuestos y el margen de
         la comercializadora. {num(promedio)} €/MWh son {num(promedio / 10, 1)} céntimos por kWh.
@@ -47,7 +58,29 @@ function Dia({ horas }) {
   )
 }
 
-function EnVivo({ pasado, resumen }) {
+function DiaAnterior({ horas }) {
+  const dia = horas[0].fecha
+  const cuando = cuandoEs(dia)
+  const conReal = horas.every((h) => h.real != null)
+  const previsto = num(media(horas.map((h) => h.media)))
+  if (!cuando) return null
+  return (
+    <section>
+      <h2>{conReal
+        ? `${cuando} el precio oficial es de media ${num(media(horas.map((h) => h.real)))} €/MWh`
+        : `Para ${cuando.toLowerCase()}, la previsión es de media ${previsto} €/MWh`}</h2>
+      <p>{conReal
+        ? `La predicción, hecha antes de la subasta, fue de ${previsto}.`
+        : 'El precio oficial todavía no está en la web. Se añade por la tarde.'}</p>
+      <Leyenda series={conReal ? [MODELO, REAL] : [MODELO]} />
+      <BarrasDia horas={horas} />
+      <Tabla columnas={['Hora', 'Previsto', ...(conReal ? ['Real'] : [])]}
+        filas={horas.map((h) => [hh(h.hora), num(h.media, 1), ...(conReal ? [num(h.real, 1)] : [])])} />
+    </section>
+  )
+}
+
+function EnVivo({ pasado, resumen, resumenDosDias }) {
   const m = resumen.media, r = resumen.referencia
   if (!m || !r) {
     return (
@@ -55,13 +88,14 @@ function EnVivo({ pasado, resumen }) {
         <h2>Cuánto se equivoca</h2>
         <p>
           El sistema acaba de ponerse en marcha. Cada predicción se guarda antes de que se conozca el precio y no se
-          modifica después. El primer error aparecerá aquí cuando pase el primer día completo.
+          modifica después. El primer error aparecerá aquí cuando se publique el primer precio oficial.
         </p>
       </section>
     )
   }
   const mejora = 1 - m.mae / r.mae
   const unDia = m.dias === 1
+  const m2 = resumenDosDias.sin_ree, r2 = resumenDosDias.referencia
   return (
     <section>
       <h2>En vivo, se equivoca de media en {num(m.mae, 1)} €/MWh</h2>
@@ -71,6 +105,12 @@ function EnVivo({ pasado, resumen }) {
         es un {num(Math.abs(mejora) * 100)} % {mejora >= 0 ? 'mejor' : 'peor'}.
         {m.dias < DIAS_FIABLES && ' Todavía son pocos días para sacar conclusiones.'}
       </p>
+      {m2 && r2 && (
+        <p>
+          Con dos días de antelación, el error es de {num(m2.mae, 1)}, frente a {num(r2.mae, 1)} de repetir el precio
+          del día anterior ({m2.dias === 1 ? 'un solo día' : `${m2.dias} días`}).
+        </p>
+      )}
       {pasado.length > 1 && (
         <>
           <Leyenda series={[REAL, MODELO]} />
@@ -125,9 +165,16 @@ function Pruebas() {
       </ol>
       <p className="nota">Error medio en €/MWh de noviembre de 2025 a octubre de 2026.</p>
 
+      <h3>Y con dos días de antelación</h3>
+      <p>
+        En esos mismos 12 meses, el error a dos días fue de {num(DOS_DIAS.mae, 1)}: peor que
+        los {num(DOS_DIAS.unDia, 1)} de la víspera, pero mejor que los {num(DOS_DIAS.referencia, 1)} de repetir el
+        precio del día anterior. Ganó en {DOS_DIAS.mesesGanados} de los 12 meses.
+      </p>
+
       <h3>Por qué el resultado en vivo es el que cuenta</h3>
       <p>
-        Las pruebas usaron la última versión publicada de las previsiones de demanda y renovables, que puede ser más
+        Las pruebas a un día usaron la última versión publicada de las previsiones de demanda y renovables, que puede ser más
         precisa que la disponible antes de la subasta. Además, elegí combinar los dos modelos viendo esos resultados. Por eso el
         error real puede ser mayor, y por eso se mide aquí cada día.
       </p>
@@ -138,12 +185,13 @@ function Pruebas() {
 function ComoFunciona() {
   return (
     <section>
-      <h2>Qué pasa cada mañana</h2>
+      <h2>Qué pasa cada día</h2>
       <ol className="pasos">
-        <li><b>Reúne los datos.</b> Precios y previsiones de Red Eléctrica, gas de MIBGAS y tiempo de Open-Meteo.</li>
+        <li><b>Por la mañana, reúne los datos.</b> Precios y previsiones de Red Eléctrica, gas de MIBGAS y tiempo de Open-Meteo.</li>
         <li><b>Vuelve a aprender.</b> Entrena dos modelos, Ridge y XGBoost, con todas las horas desde principios de 2024.</li>
         <li><b>Predice mañana.</b> Promedia los dos y guarda el resultado antes de las 12:00, cuando cierra la subasta.</li>
-        <li><b>Se corrige.</b> Al día siguiente compara cada hora con el precio real y actualiza el error.</li>
+        <li><b>Por la tarde, se corrige.</b> Compara cada hora con el precio oficial, que sale hacia las 13:00, y actualiza el error.</li>
+        <li><b>Predice pasado mañana.</b> Con el precio de mañana ya conocido, adelanta una primera estimación.</li>
       </ol>
       <p>
         Los modelos no predicen el precio directamente, sino cuánto se aparta cada hora de la media de la última
@@ -182,7 +230,8 @@ export default function App() {
               : 'Todavía no hay predicciones recientes. Se publican cada mañana antes de las 12:00.'}</p>
           </section>
         )}
-        {estado.fase === 'listo' && estado.dia.length > 0 && <Dia horas={estado.dia} />}
+        {estado.fase === 'listo' && estado.dia.length > 0 && <Dia horas={estado.dia} aDosDias={estado.aDosDias} />}
+        {estado.fase === 'listo' && estado.anterior.length > 0 && <DiaAnterior horas={estado.anterior} />}
         {estado.fase === 'listo' && <EnVivo {...estado} />}
         <Pruebas />
         <ComoFunciona />

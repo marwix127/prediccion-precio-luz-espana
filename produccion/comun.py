@@ -1,5 +1,5 @@
 """
-Piezas compartidas por cargar_historico.py y prediccion_diaria.py:
+Piezas compartidas por los scripts de esta carpeta:
 base de datos, variables del modelo y modelos.
 
 Las variables tienen que ser IDÉNTICAS a las de src/procesamiento.py y
@@ -29,6 +29,8 @@ METEO = ["temp_media", "viento_medio", "radiacion_media"]
 PREVISIONES = ["demanda_prev", "eolica_prev", "solar_prev"]
 GAS = ["gas_d2", "gas_media_7d"]
 TODAS = CALENDARIO + RETARDOS + METEO + PREVISIONES + GAS
+# Predicción a dos días: mismas columnas, pero con el tiempo y el gas de un día antes
+SIN_REE = CALENDARIO + RETARDOS + METEO + GAS
 
 PARAMS = {"subsample": 1.0, "n_estimators": 200, "min_child_weight": 10,
           "max_depth": 5, "learning_rate": 0.05, "colsample_bytree": 0.85}
@@ -125,23 +127,48 @@ def construir_features(datos, gas):
     return df.reset_index()
 
 
+def construir_features_dos_dias(datos, previsiones, gas, dia):
+    """
+    Variables para predecir `dia` en la tarde de dos días antes. Igual que
+    construir_features, salvo que:
+      - el tiempo es el que se preveía dos días antes (`previsiones`)
+      - el gas es el que en la predicción normal corresponde al día anterior
+      - las previsiones de REE de `dia` son las publicadas ahora
+    """
+    prev = previsiones.set_index("hora_utc")
+    d = datos.set_index("hora_utc")
+    d = d.reindex(d.index.union(horas_dia(dia)))
+    objetivo = horas_dia(dia)
+    d.loc[objetivo, PREVISIONES] = prev[PREVISIONES].reindex(objetivo).to_numpy(dtype=float)
+    df = construir_features(d.rename_axis("hora_utc").reset_index(), gas)
+
+    for c in METEO:
+        df[c] = df["hora_utc"].map(prev[c].astype(float))
+    fecha = df["hora_utc"].dt.tz_convert(MADRID).dt.tz_localize(None).dt.normalize()
+    por_dia = df.groupby(fecha)[GAS].first()
+    por_dia.index += pd.Timedelta(days=1)
+    for c in GAS:
+        df[c] = fecha.map(por_dia[c])
+    return df
+
+
 # --- Modelos -----------------------------------------------------------------
 
-def crear_ridge():
+def crear_ridge(variables=TODAS):
     categoricas = ["hora_local", "dia_semana", "mes"]
     return Pipeline([
         ("prep", ColumnTransformer([
             ("cat", OneHotEncoder(handle_unknown="ignore"), categoricas),
-            ("num", StandardScaler(), [c for c in TODAS if c not in categoricas]),
+            ("num", StandardScaler(), [c for c in variables if c not in categoricas]),
         ])),
         ("ridge", Ridge(alpha=1.0)),
     ])
 
 
-def predecir_dia(features, dia):
+def predecir_dia(features, dia, variables=TODAS):
     """Entrena con todo lo anterior a `dia` y predice sus horas con los 4 modelos."""
     ini, fin = limites_dia(dia)
-    entreno = features[features["hora_utc"] < ini].dropna(subset=["precio"] + TODAS)
+    entreno = features[features["hora_utc"] < ini].dropna(subset=["precio"] + variables)
     x = features[(features["hora_utc"] >= ini) & (features["hora_utc"] < fin)].copy()
 
     # El día de 25 horas (octubre), el retardo de 24 h de la última hora cae en el
@@ -150,15 +177,15 @@ def predecir_dia(features, dia):
         previo = features.set_index("hora_utc")["precio"]
         x.loc[x.index[-1], "precio_lag_24"] = previo[x["hora_utc"].iloc[-1] - pd.Timedelta(hours=48)]
 
-    nulos = x[TODAS].isna().sum()
+    nulos = x[variables].isna().sum()
     if nulos.any():
         raise RuntimeError(f"Faltan variables para {dia}: {nulos[nulos > 0].to_dict()}")
 
     y = entreno["precio"] - entreno["precio_media_7d"]
     nivel = x["precio_media_7d"].values
-    ridge = crear_ridge().fit(entreno[TODAS], y).predict(x[TODAS]) + nivel
+    ridge = crear_ridge(variables).fit(entreno[variables], y).predict(x[variables]) + nivel
     xgb = XGBRegressor(objective="reg:squarederror", random_state=42, n_jobs=-1, **PARAMS)
-    xgb = xgb.fit(entreno[TODAS], y).predict(x[TODAS]).astype(float) + nivel
+    xgb = xgb.fit(entreno[variables], y).predict(x[variables]).astype(float) + nivel
     print(f"Entrenado con {len(entreno)} horas, hasta {entreno['hora_utc'].max():%d/%m/%Y %H:%M} UTC")
 
     ancho = pd.DataFrame({"hora_utc": x["hora_utc"].values,
