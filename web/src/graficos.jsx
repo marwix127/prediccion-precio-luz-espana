@@ -72,12 +72,13 @@ function Rejilla({ marcas, y, izq, ancho }) {
 }
 
 /** Precio previsto de las 24 horas de un día; si ya se conoce, el real encima. */
-export function BarrasDia({ horas }) {
+export function BarrasDia({ horas, comparar = horas }) {
   const [ref, ancho] = useAncho()
   const alto = ancho < 560 ? 260 : 340, izq = 40, arriba = 30, abajo = 28
   const banda = Math.max(0, ancho - izq) / horas.length
   const [sel, eventos] = useSeleccion(horas.length, (x) => Math.floor((x - izq) / banda))
-  const { y, marcas } = escala(horas.flatMap((h) => [h.media, h.real ?? 0]), alto, arriba, abajo)
+  // El eje cubre todos los días que se pueden alternar, para compararlos a la misma escala
+  const { y, marcas } = escala(comparar.flatMap((h) => [h.media, h.real ?? 0]), alto, arriba, abajo)
   const iMin = horas.reduce((m, h, i) => (h.media < horas[m].media ? i : m), 0)
   const iMax = horas.reduce((m, h, i) => (h.media > horas[m].media ? i : m), 0)
   const x = (i) => izq + i * banda

@@ -54,15 +54,20 @@ export async function cargar() {
     instante: Date.parse(f.hora_utc), ...enMadrid(f.hora_utc), media: f.prediccion, real: f.precio_real,
   }))
 
-  // Arriba va el último día con predicción. Si está en las dos, manda la de un día.
-  const ultima = [horas.at(-1)?.fecha, dosDias.at(-1)?.fecha].filter(Boolean).sort().at(-1)
-  const normal = horas.filter((h) => h.fecha === ultima)
-  const aDosDias = !normal.length
-  const previo = aDosDias ? horas.at(-1)?.fecha : horas.findLast((h) => h.fecha < ultima)?.fecha
+  // Un elemento por día. Si un día está en las dos, manda la predicción de un día.
+  const porDia = new Map()
+  for (const [filas, aDosDias] of [[dosDias, true], [horas, false]]) {
+    for (const f of new Set(filas.map((h) => h.fecha))) {
+      porDia.set(f, { fecha: f, aDosDias, horas: filas.filter((h) => h.fecha === f) })
+    }
+  }
+  const todos = [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha))
+  const hoy = enMadrid(Date.now()).fecha
+  const vigentes = todos.filter((d) => d.fecha >= hoy).slice(-2)
   return {
-    dia: aDosDias ? dosDias.filter((h) => h.fecha === ultima) : normal,
-    aDosDias,
-    anterior: horas.filter((h) => h.fecha === previo),
+    // Por la mañana, hoy y mañana; por la tarde, mañana y pasado mañana.
+    // Si la tarea lleva días parada, solo el último que haya.
+    dias: vigentes.length ? vigentes : todos.slice(-1),
     pasado: horas.filter((h) => h.real != null),
     resumen: Object.fromEntries(resumen.data.map((r) => [r.modelo, r])),
     resumenDosDias: Object.fromEntries((resumen2.data ?? []).map((r) => [r.modelo, r])),

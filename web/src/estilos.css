@@ -29,6 +29,21 @@ h2 { font-size: clamp(1.75rem, 3.6vw, 2.5rem); line-height: 1.08; max-width: 20e
 h3 { font-size: 1.5rem; line-height: 1.15; margin-top: 48px; }
 p { max-width: 68ch; margin: 12px 0 0; }
 .entrada { font-size: 1.25rem; }
+
+.selector {
+  position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+  margin-bottom: 28px; padding: 4px; border-radius: 999px; background: var(--fondo); font-weight: 500;
+}
+.selector i {
+  position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / 2);
+  border-radius: 999px; background: var(--tinta); transition: transform 0.22s ease;
+}
+.selector label { position: relative; cursor: pointer; }
+.selector input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.selector span { display: block; padding: 10px 24px; text-align: center; white-space: nowrap; transition: color 0.22s ease; }
+.selector input:checked + span { color: #fff; }
+.selector input:focus-visible + span { outline: 3px solid var(--modelo); outline-offset: 2px; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .selector i, .selector span { transition: none; } }
 .nota { color: var(--tenue); font-size: 0.9375rem; }
 
 /* El día de mañana va sobre papel blanco; lo demás, directamente sobre el fondo */

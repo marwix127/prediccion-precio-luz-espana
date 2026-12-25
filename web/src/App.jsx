@@ -20,28 +20,49 @@ function cuandoEs(dia) {
   return { [hoy]: 'Hoy', [manana]: 'Mañana', [pasado]: 'Pasado mañana' }[dia] ?? null
 }
 
-function Dia({ horas, aDosDias }) {
-  const dia = horas[0].fecha
-  const largo = fecha(dia, { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '')
-  const cuando = cuandoEs(dia)
-  const pasado = !cuando
-  const barata = horas.reduce((a, b) => (b.media < a.media ? b : a))
-  const cara = horas.reduce((a, b) => (b.media > a.media ? b : a))
+function Selector({ dias, elegido, elegir }) {
+  return (
+    <div className="selector" role="radiogroup" aria-label="Día que quieres ver">
+      <i style={{ transform: `translateX(${dias.findIndex((d) => d.fecha === elegido) * 100}%)` }} />
+      {dias.map((d) => (
+        <label key={d.fecha}>
+          <input type="radio" name="dia" checked={d.fecha === elegido} onChange={() => elegir(d.fecha)} />
+          <span>{cuandoEs(d.fecha)}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
+
+function Dia({ dias }) {
+  // Al entrar se ve mañana, que está todo el día: primero como predicción y luego con el precio oficial
+  const [elegido, elegir] = useState(() => (dias.find((d) => cuandoEs(d.fecha) === 'Mañana') ?? dias.at(-1)).fecha)
+  const { horas, aDosDias } = dias.find((d) => d.fecha === elegido)
+  const largo = fecha(elegido, { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '')
+  const cuando = cuandoEs(elegido)
   const conReal = horas.every((h) => h.real != null)
-  const promedio = media(horas.map((h) => h.media))
+  const precio = (h) => (conReal ? h.real : h.media)
+  const barata = horas.reduce((a, b) => (precio(b) < precio(a) ? b : a))
+  const cara = horas.reduce((a, b) => (precio(b) > precio(a) ? b : a))
+  const previsto = media(horas.map((h) => h.media))
+  const promedio = cuando ? media(horas.map(precio)) : previsto
+  const verbo = cuando === 'Hoy' ? 'cuesta' : 'costará'
+  const extremos = `La hora más barata ${cuando === 'Hoy' ? 'es' : 'será'} la de las ${hh(barata.hora)} y la más cara, la de las ${hh(cara.hora)}.`
   return (
     <section className="dia">
-      <h1>{pasado
-        ? `Para el ${largo} preveía una media de ${num(promedio)} €/MWh`
-        : `${cuando}, ${largo}, la luz costará de media ${num(promedio)} €/MWh`}</h1>
+      {dias.length > 1 && <Selector {...{ dias, elegido, elegir }} />}
+      <h1>{cuando
+        ? `${cuando}, ${largo}, la luz ${verbo} de media ${num(promedio)} €/MWh`
+        : `Para el ${largo} preveía una media de ${num(promedio)} €/MWh`}</h1>
       <p className="entrada">
-        {pasado
-          ? 'Es la última predicción disponible.'
-          : `La hora más barata será la de las ${hh(barata.hora)} y la más cara, la de las ${hh(cara.hora)}.`}
+        {!cuando && 'Es la última predicción disponible.'}
+        {cuando && conReal && `Es el precio oficial. La predicción fue de ${num(previsto)}. `}
+        {cuando && !conReal && 'Es una predicción. '}
+        {cuando && extremos}
       </p>
       <Leyenda series={conReal ? [MODELO, REAL] : [{ ...MODELO, nombre: 'Precio previsto para cada hora, en €/MWh' }]} />
-      <BarrasDia horas={horas} />
-      {aDosDias && !pasado && (
+      <BarrasDia horas={horas} comparar={dias.flatMap((d) => d.horas)} />
+      {aDosDias && cuando && !conReal && (
         <p className="nota">
           Es una primera estimación, hecha con dos días de antelación. En las pruebas, su error medio fue
           de {num(DOS_DIAS.mae, 1)} €/MWh, frente a {num(DOS_DIAS.unDia, 1)} con un solo día. La mañana anterior se
@@ -52,28 +73,6 @@ function Dia({ horas, aDosDias }) {
         Es el precio del mercado mayorista, no el de tu factura, que suma peajes, cargos, impuestos y el margen de
         la comercializadora. {num(promedio)} €/MWh son {num(promedio / 10, 1)} céntimos por kWh.
       </p>
-      <Tabla columnas={['Hora', 'Previsto', ...(conReal ? ['Real'] : [])]}
-        filas={horas.map((h) => [hh(h.hora), num(h.media, 1), ...(conReal ? [num(h.real, 1)] : [])])} />
-    </section>
-  )
-}
-
-function DiaAnterior({ horas }) {
-  const dia = horas[0].fecha
-  const cuando = cuandoEs(dia)
-  const conReal = horas.every((h) => h.real != null)
-  const previsto = num(media(horas.map((h) => h.media)))
-  if (!cuando) return null
-  return (
-    <section>
-      <h2>{conReal
-        ? `${cuando} el precio oficial es de media ${num(media(horas.map((h) => h.real)))} €/MWh`
-        : `Para ${cuando.toLowerCase()}, la previsión es de media ${previsto} €/MWh`}</h2>
-      <p>{conReal
-        ? `La predicción, hecha antes de la subasta, fue de ${previsto}.`
-        : 'El precio oficial todavía no está en la web. Se añade por la tarde.'}</p>
-      <Leyenda series={conReal ? [MODELO, REAL] : [MODELO]} />
-      <BarrasDia horas={horas} />
       <Tabla columnas={['Hora', 'Previsto', ...(conReal ? ['Real'] : [])]}
         filas={horas.map((h) => [hh(h.hora), num(h.media, 1), ...(conReal ? [num(h.real, 1)] : [])])} />
     </section>
@@ -223,15 +222,14 @@ export default function App() {
         {estado.fase === 'cargando' && (
           <section className="dia vacio" aria-busy="true"><h1>El precio de la luz de mañana</h1><p>Cargando la predicción…</p></section>
         )}
-        {(estado.fase === 'error' || (estado.fase === 'listo' && !estado.dia.length)) && (
+        {(estado.fase === 'error' || (estado.fase === 'listo' && !estado.dias.length)) && (
           <section className="dia"><h1>El precio de la luz de mañana</h1>
             <p>{estado.fase === 'error'
               ? 'No se ha podido cargar la predicción. Recarga la página en unos minutos.'
               : 'Todavía no hay predicciones recientes. Se publican cada mañana antes de las 12:00.'}</p>
           </section>
         )}
-        {estado.fase === 'listo' && estado.dia.length > 0 && <Dia horas={estado.dia} aDosDias={estado.aDosDias} />}
-        {estado.fase === 'listo' && estado.anterior.length > 0 && <DiaAnterior horas={estado.anterior} />}
+        {estado.fase === 'listo' && estado.dias.length > 0 && <Dia dias={estado.dias} />}
         {estado.fase === 'listo' && <EnVivo {...estado} />}
         <Pruebas />
         <ComoFunciona />
